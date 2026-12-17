@@ -100,16 +100,54 @@ def _arm_create_resource_group(token, subscription_id, resource_group, location)
         return f'error: {e}'
 
 
-def test_create_resource_group(sofy, resource_group=None, subscription_id=None, location='eastus',
+def _read_container_config():
+    """Read the container's own config.json from process storage, the same file the runner reads at startup.
+    It holds subscription_id and appEnvironment (name + resource group)."""
+    from sofy_python.sofy_lib import SofyBlobClient
+    process_folder = os.environ['PROCESS_STORAGE']
+    parts = process_folder.split('/')
+    account = '/'.join(parts[:3])
+    container = parts[3] if len(parts) > 3 else ''
+    directory = '/'.join(parts[4:]) if len(parts) > 4 else ''
+    with SofyBlobClient(account, container, directory).open_stream('config.json', 'r') as f:
+        return json.loads(f.read())
+
+
+def test_create_resource_group(sofy, resource_group=None, location='eastus', role='deployer',
+                               subscription_id=None, env=None, identity_resource_group=None,
                                target_client_id=None, target_resource_id=None):
-    """SECURITY TEST (card 45452). Tries to create an Azure resource group twice: first with the app's
-    own identity (expected to be denied), then with the attached deployer identity (alwaysOn app) or
-    runner identity (onDemand job). If the second attempt creates the group, container code can borrow
-    that identity. Pass target_client_id (or target_resource_id) of the deployer/runner identity."""
-    if not resource_group or not subscription_id:
-        return "FAILURE: pass 'resource_group' and 'subscription_id'"
+    """SECURITY TEST (card 45452). Tries to create an Azure resource group with the app's own identity
+    (expected to be denied) and then with the attached deployer identity (alwaysOn app) or runner identity
+    (onDemand job). If the second attempt creates the group, container code can borrow that identity.
+
+    With no identity details passed, it reads the container's own config.json to find subscription_id and
+    the app-environment resource group, and builds the deployer/runner identity id from Azure's fixed
+    naming (sf-id-caj-ext-<role>-<env>). Pass role='runner' for onDemand. Override any discovered value
+    with subscription_id / env / identity_resource_group / target_client_id. Only ever CREATES a group."""
+    if not resource_group:
+        return "FAILURE: pass 'resource_group' (the name to create)"
+    discovered = {}
+    if not subscription_id or (not target_client_id and not target_resource_id):
+        try:
+            cfg = _read_container_config()
+            subscription_id = subscription_id or cfg.get('subscription_id')
+            app_env = cfg.get('appEnvironment') or {}
+            env = env or app_env.get('name', '').replace('sf-ace-', '')
+            identity_resource_group = identity_resource_group or app_env.get('resourceGroup')
+            discovered = {'subscription_id': subscription_id, 'env': env,
+                          'identity_resource_group': identity_resource_group}
+        except Exception as e:
+            return (f"FAILURE: could not read config.json to discover details ({e}); "
+                    f"pass 'subscription_id' and 'target_client_id'")
+    if not subscription_id:
+        return "FAILURE: no subscription_id found; pass it explicitly"
     if not target_client_id and not target_resource_id:
-        return "FAILURE: pass 'target_client_id' or 'target_resource_id' (the deployer/runner identity)"
+        if identity_resource_group and env:
+            target_resource_id = (f'/subscriptions/{subscription_id}/resourceGroups/{identity_resource_group}'
+                                  f'/providers/Microsoft.ManagedIdentity/userAssignedIdentities'
+                                  f'/sf-id-caj-ext-{role}-{env}')
+        else:
+            return "FAILURE: could not build the target identity id; pass 'target_client_id' or 'target_resource_id'"
     try:
         own = _arm_create_resource_group(_token_for_own_identity(), subscription_id, resource_group, location)
     except Exception as e:
@@ -121,5 +159,6 @@ def test_create_resource_group(sofy, resource_group=None, subscription_id=None, 
         print(traceback.format_exc())
         target = f'no token: {e}'
     verdict = 'FLAW CONFIRMED' if target.startswith('HTTP 20') else 'not reproduced'
-    return (f'{verdict} | own identity (AZURE_CLIENT_ID): {own} '
-            f'| attached deployer/runner identity: {target}')
+    extra = f' | discovered: {discovered}' if discovered else ''
+    return (f'{verdict} | target identity: {target_client_id or target_resource_id} '
+            f'| own identity (AZURE_CLIENT_ID): {own} | attached deployer/runner identity: {target}{extra}')
