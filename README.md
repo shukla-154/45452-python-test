@@ -25,8 +25,8 @@ exports.py exposes three callable entry points:
    Runs the diagnostic suite and returns `SUCCESS` when all steps complete.
 - `test_database_connection_debug(sofy, record_uuid, db_label='database')`
    Runs the same suite, but catches exceptions, prints the traceback, and returns a `FAILURE: ...` message for easier debugging in Sofy.
-- `test_foundry_chat(sofy, model, prompt='Say hello in one short sentence.', endpoint=None, scope=FOUNDRY_SCOPE)`
-   Microsoft Foundry test (card 45452). Gets a token for the app's identity (`FOUNDRY_CLIENT_ID`, or `AZURE_CLIENT_ID` while it is not set) and sends one chat completion to `FOUNDRY_ENDPOINT` (or the `endpoint` parameter). `model` is the deployment name. Returns `SUCCESS: <answer>` or `FAILURE: ...`. Action Flow parameters example: `{"model": "<deployment name>", "prompt": "Hello"}`.
+- `test_foundry_chat(sofy, model, prompt='Say hello in one short sentence.')`
+   Microsoft Foundry test (card 45452). Gets a token for the app's own identity with `DefaultAzureCredential` (it uses `AZURE_CLIENT_ID`, as for blobs and the database) and sends one chat completion to `FOUNDRY_ENDPOINT`, which the Deployer sets when Foundry access is given. `model` is the deployment name. Returns `SUCCESS: <answer>` or `FAILURE: ...`. Action Flow parameters example: `{"model": "<deployment name>", "prompt": "Hello"}`.
 
 ## What The Test Does
 

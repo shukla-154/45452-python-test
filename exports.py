@@ -7,7 +7,7 @@ import urllib.request
 
 import test_suite
 
-# Token scope for Microsoft Foundry chat completions (card 45452). To try Sofy's scope, pass scope='https://ai.azure.com/.default'
+# Token scope for Microsoft Foundry chat completions (card 45452)
 FOUNDRY_SCOPE = 'https://cognitiveservices.azure.com/.default'
 
 # list of callable functions from Sofy, always make sure to include the sofy object as the first argument in your function signature
@@ -24,24 +24,25 @@ def test_database_connection_debug(sofy, db_label='database', blob_label=None):
         return f"FAILURE: {e}"
 
 
-def _get_foundry_token(scope=FOUNDRY_SCOPE):
-    """Bearer token of the app's identity: FOUNDRY_CLIENT_ID, or the app's own AZURE_CLIENT_ID while it is not set yet."""
-    from azure.identity import ManagedIdentityCredential
-    client_id = os.environ.get('FOUNDRY_CLIENT_ID') or os.environ.get('AZURE_CLIENT_ID')
-    return ManagedIdentityCredential(client_id=client_id).get_token(scope).token
+def _get_foundry_token():
+    """Bearer token of the app's own identity. DefaultAzureCredential picks it through AZURE_CLIENT_ID, as for blobs and the database."""
+    from azure.identity import DefaultAzureCredential
+    return DefaultAzureCredential().get_token(FOUNDRY_SCOPE).token
 
 
-# Microsoft Foundry test (card 45452): sends one chat completion with the app's identity and returns the answer
-def test_foundry_chat(sofy, model=None, prompt='Say hello in one short sentence.', endpoint=None, scope=FOUNDRY_SCOPE):
-    endpoint = endpoint or os.environ.get('FOUNDRY_ENDPOINT')
-    if not model or not endpoint:
-        return "FAILURE: pass 'model' (the deployment name), and 'endpoint' when FOUNDRY_ENDPOINT is not set"
-    print(f"Foundry endpoint: {endpoint}, FOUNDRY_CLIENT_ID set: {'FOUNDRY_CLIENT_ID' in os.environ}")
+# Microsoft Foundry test (card 45452): sends one chat completion to FOUNDRY_ENDPOINT with the app's identity and returns the answer
+def test_foundry_chat(sofy, model=None, prompt='Say hello in one short sentence.'):
+    endpoint = os.environ.get('FOUNDRY_ENDPOINT')
+    if not endpoint:
+        return 'FAILURE: FOUNDRY_ENDPOINT is not set, so Microsoft Foundry access is not enabled for this container application'
+    if not model:
+        return "FAILURE: pass 'model' (the deployment name)"
+    print(f"Foundry endpoint: {endpoint}")
     try:
         req = urllib.request.Request(
             endpoint.rstrip('/') + '/openai/v1/chat/completions',
             data=json.dumps({'model': model, 'messages': [{'role': 'user', 'content': prompt}]}).encode('utf-8'),
-            headers={'Authorization': f'Bearer {_get_foundry_token(scope)}', 'Content-Type': 'application/json'},
+            headers={'Authorization': f'Bearer {_get_foundry_token()}', 'Content-Type': 'application/json'},
             method='POST',
         )
         with urllib.request.urlopen(req, timeout=120) as resp:
