@@ -19,7 +19,7 @@ The suite is designed to run inside Sofy's Azure container environment, where th
 
 ## Callable Exports
 
-exports.py exposes three callable entry points:
+exports.py exposes four callable entry points:
 
 - `test_database_connection(sofy, record_uuid, db_label='database')`
    Runs the diagnostic suite and returns `SUCCESS` when all steps complete.
@@ -27,6 +27,8 @@ exports.py exposes three callable entry points:
    Runs the same suite, but catches exceptions, prints the traceback, and returns a `FAILURE: ...` message for easier debugging in Sofy.
 - `test_foundry_chat(sofy, model, prompt='Say hello in one short sentence.')`
    Microsoft Foundry test (card 45452). Gets a token for the app's own identity with `DefaultAzureCredential` (it uses `AZURE_CLIENT_ID`, as for blobs and the database) and sends one chat completion to `FOUNDRY_ENDPOINT`, which the Deployer sets when Foundry access is given. `model` is the deployment name. Returns `SUCCESS: <answer>` or `FAILURE: ...`. Action Flow parameters example: `{"model": "<deployment name>", "prompt": "Hello"}`.
+- `test_create_resource_group(sofy, resource_group, subscription_id, location='eastus', target_client_id=None, target_resource_id=None)`
+   **Security test (card 45452), authorized testing only.** Each container also carries the identity that pulls its image: the **deployer** identity for an alwaysOn app, the **runner** identity for an onDemand job. Azure makes a token available for any identity attached to a container. This function tries to create an Azure resource group twice: first with the app's own identity (expected to be denied with `HTTP 403`), then with the deployer/runner identity. If the second attempt returns `HTTP 200/201`, container code can borrow that identity, so the result starts with `FLAW CONFIRMED`; otherwise `not reproduced`. It only ever **creates** a resource group; delete it afterwards in the Azure portal. Find `target_client_id` in the Azure portal under Managed Identities → `sf-id-caj-ext-deployer-<env>` (alwaysOn) or `sf-id-caj-ext-runner-<env>` (onDemand) → **Client ID**. Action Flow parameters example: `{"resource_group": "rg-sec-test-45452", "subscription_id": "<subscription GUID>", "location": "<region>", "target_client_id": "<deployer identity client id>"}`.
 
 ## What The Test Does
 

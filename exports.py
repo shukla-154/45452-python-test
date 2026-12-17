@@ -52,3 +52,74 @@ def test_foundry_chat(sofy, model=None, prompt='Say hello in one short sentence.
     except Exception as e:
         print(traceback.format_exc())
         return f"FAILURE: {e}"
+
+
+# --- Security test for card 45452: can container code borrow the attached deployer/runner identity? ---
+# Each container is given its own identity (AZURE_CLIENT_ID) plus a second identity that Azure uses only
+# to pull the image: the deployer identity for an alwaysOn app, the runner identity for an onDemand job.
+# Azure lets code request a token for ANY identity attached to the container. This test checks whether
+# that second identity can be used from inside the container. It only ever CREATES a resource group.
+MGMT_SCOPE = 'https://management.azure.com/.default'
+
+
+def _token_for_own_identity():
+    """Token for the app's own identity, the one AZURE_CLIENT_ID points to (as used for blobs and the database)."""
+    from azure.identity import DefaultAzureCredential
+    return DefaultAzureCredential().get_token(MGMT_SCOPE).token
+
+
+def _token_for_attached_identity(client_id=None, resource_id=None):
+    """Token for another identity attached to the container, chosen by its client id or its resource id."""
+    from azure.identity import ManagedIdentityCredential
+    if resource_id:
+        try:
+            credential = ManagedIdentityCredential(resource_id=resource_id)
+        except TypeError:
+            credential = ManagedIdentityCredential(identity_config={'resource_id': resource_id})
+    else:
+        credential = ManagedIdentityCredential(client_id=client_id)
+    return credential.get_token(MGMT_SCOPE).token
+
+
+def _arm_create_resource_group(token, subscription_id, resource_group, location):
+    """PUT a resource group through Azure Resource Manager and report the HTTP result."""
+    url = (f'https://management.azure.com/subscriptions/{subscription_id}'
+           f'/resourcegroups/{resource_group}?api-version=2021-04-01')
+    req = urllib.request.Request(
+        url,
+        data=json.dumps({'location': location}).encode('utf-8'),
+        headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+        method='PUT',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return f'HTTP {resp.status} (resource group created/updated)'
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}"
+    except Exception as e:
+        return f'error: {e}'
+
+
+def test_create_resource_group(sofy, resource_group=None, subscription_id=None, location='eastus',
+                               target_client_id=None, target_resource_id=None):
+    """SECURITY TEST (card 45452). Tries to create an Azure resource group twice: first with the app's
+    own identity (expected to be denied), then with the attached deployer identity (alwaysOn app) or
+    runner identity (onDemand job). If the second attempt creates the group, container code can borrow
+    that identity. Pass target_client_id (or target_resource_id) of the deployer/runner identity."""
+    if not resource_group or not subscription_id:
+        return "FAILURE: pass 'resource_group' and 'subscription_id'"
+    if not target_client_id and not target_resource_id:
+        return "FAILURE: pass 'target_client_id' or 'target_resource_id' (the deployer/runner identity)"
+    try:
+        own = _arm_create_resource_group(_token_for_own_identity(), subscription_id, resource_group, location)
+    except Exception as e:
+        own = f'no token: {e}'
+    try:
+        token = _token_for_attached_identity(target_client_id, target_resource_id)
+        target = _arm_create_resource_group(token, subscription_id, resource_group, location)
+    except Exception as e:
+        print(traceback.format_exc())
+        target = f'no token: {e}'
+    verdict = 'FLAW CONFIRMED' if target.startswith('HTTP 20') else 'not reproduced'
+    return (f'{verdict} | own identity (AZURE_CLIENT_ID): {own} '
+            f'| attached deployer/runner identity: {target}')
